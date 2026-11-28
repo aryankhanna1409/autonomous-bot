@@ -9,7 +9,7 @@
 
 </div>
 
-> **Stop 1 of 5 · MOVE · the Grind.** The loop starts here: a machine that senses its surroundings and moves through them. Next stop: [sentinel](https://github.com/aryankhanna1409/sentinel), what a machine can make of what it sees. See [the whole loop](https://github.com/aryankhanna1409).
+> **Stop 1 of 5 · MOVE.** The loop starts here: a machine that senses its surroundings and moves through them. Next stop: [sentinel](https://github.com/aryankhanna1409/sentinel), what a machine can make of what it sees. See [the whole loop](https://github.com/aryankhanna1409).
 
 ---
 
@@ -152,8 +152,8 @@ Built as a team project · ROS 2 · Nav2 · OpenRMF
 
 <div align="center">
 
-<picture><source media="(prefers-color-scheme: light)" srcset="assets/loop-light.svg" /><img src="assets/loop.svg" width="100%" alt="autonomous-bot is one pour in a loop: move, see, know, act, ship" /></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/loop-light.svg" /><img src="assets/loop.svg" width="100%" alt="autonomous-bot is one stop in a loop: move, see, know, act, ship" /></picture>
 
-<sub>Part of <a href="https://github.com/aryankhanna1409">Aryan Khanna's portfolio</a>: one loop, five pours, from robots to AI systems.</sub>
+<sub>Part of <a href="https://github.com/aryankhanna1409">Aryan Khanna's portfolio</a>: one loop, five stops, from robots to AI systems.</sub>
 
 </div>

@@ -47,15 +47,24 @@ def main():
 
     levels, lifts = sv.load_building(args.building)
     floors = list(levels)
-    fig, axes = plt.subplots(2, len(floors), figsize=(5.4 * len(floors), 10),
-                             squeeze=False)
-    pad = 60
+    pad = 90
     bounds = {}
     for fl, lv in levels.items():
-        xs = [v[0] for v in lv['data']['vertices']]
-        ys = [v[1] for v in lv['data']['vertices']]
+        # Bound by what is drawn (walls, lanes, floor outline), not every vertex:
+        # stray reference vertices far from the building would shrink the map.
+        d = lv['data']
+        used = {i for key in ('walls', 'lanes', 'doors') for e in d.get(key, []) for i in e[:2]}
+        used |= {i for f in d.get('floors', []) for i in f['vertices']}
+        V = d['vertices']
+        xs = [V[i][0] for i in used] or [v[0] for v in V]
+        ys = [V[i][1] for i in used] or [v[1] for v in V]
         bounds[fl] = (min(xs) - pad, max(xs) + pad, max(ys) + pad, min(ys) - pad)
+    # Size the figure to the maps' shape so the floor plans fill their panels
+    aspect = max((b[2] - b[3]) / (b[1] - b[0]) for b in bounds.values())
+    fig, axes = plt.subplots(2, len(floors), figsize=(5.4 * len(floors), 2 * (5.4 * aspect + 1.3)),
+                             squeeze=False)
     colors = {r: ROBOT_COLORS[i % len(ROBOT_COLORS)] for i, r in enumerate(world.robots)}
+    summaries = []
     for row, method in enumerate(args.methods):
         trace = {}
         res = ab.run(method, tasks, world, 1000 * si + args.seed, trace=trace)
@@ -81,14 +90,16 @@ def main():
             ax.set_title(f"{ab.LABELS[method]}: {floor}" if len(floors) > 1 else ab.LABELS[method],
                          fontsize=12, fontweight='bold')
         summary = '   '.join(f"{r}: {c}" for r, c in counts.items())
-        axes[row][0].text(0.0, -0.04, f"Tasks per robot  {summary}\nMean completion {res['mean_completion']:.1f} s,"
-                          f" close encounters {res['close_encounters']}", transform=axes[row][0].transAxes,
-                          fontsize=9, va='top', family='monospace')
+        # Figure-level text so it does not take part in the axes layout
+        summaries.append((row, f"Tasks per robot  {summary}\nMean completion {res['mean_completion']:.1f} s,"
+                               f" close encounters {res['close_encounters']}"))
     handles = [plt.Line2D([], [], color=c, lw=3, label=r) for r, c in colors.items()]
     handles.append(plt.Line2D([], [], marker='*', color='#fab005', markeredgecolor='#212529', lw=0,
                               markersize=12, label='hotspot destination'))
     fig.legend(handles=handles, loc='lower center', ncol=len(handles), frameon=False, fontsize=9)
-    fig.tight_layout(rect=(0, 0.04, 1, 1), h_pad=4)
+    fig.subplots_adjust(left=0.01, right=0.99, top=0.96, bottom=0.08, wspace=0.03, hspace=0.22)
+    for row, text in summaries:
+        fig.text(0.02, axes[row][0].get_position().y0 - 0.01, text, fontsize=9, va='top', family='monospace')
     fig.savefig(args.out, dpi=150)
     print('wrote', args.out)
 

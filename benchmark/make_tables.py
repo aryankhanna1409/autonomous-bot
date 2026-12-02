@@ -7,7 +7,7 @@ import os
 from auction_benchmark import HERE, METHODS, SCENARIOS
 
 NAMES = {'random': 'Random', 'round_robin': 'Round-robin', 'nearest': 'Nearest robot',
-         'auction_repo': 'Auction (repo)', 'auction_fixed': 'Auction (fixed)', 'auction_oracle': 'Auction (oracle)'}
+         'auction_repo': 'Auction (variant)', 'auction_fixed': 'Auction', 'auction_oracle': 'Auction (oracle)'}
 
 
 def completion_table(rows, n, loads):

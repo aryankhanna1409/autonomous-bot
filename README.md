@@ -62,6 +62,7 @@ flowchart LR
 | `robot_bringup/` | Launch files and configs (`ekf.yaml`, `nav2_params.yaml`, `slam_params.yaml`) |
 | `website/` | Flask backend, ROS 2 ↔ MQTT bridge and the HTML dashboard |
 | `auction_house.py` | Predictive swarm auction for the OpenRMF office demo |
+| `benchmark/` | Standalone allocation benchmark (6 methods, 2,160 runs) and its raw results |
 
 ---
 

@@ -1,0 +1,868 @@
+%% Auction-House Software Stack for Multi-Robot Task Allocation -- general (journal-neutral) version
+%% Reworked from main.tex (paper_overleaf.zip) into the IEEEtran conference layout used for
+%% Paper_Robust_Human_Detection.tex, reconciled against the project code
+%% (auction_house.py, swarm_view.py, openrmf/README.md, benchmark/, tests/).
+
+\documentclass[conference, letterpaper]{IEEEtran}
+
+% correct bad hyphenation here
+\hyphenation{op-tical net-works semi-conduc-tor}
+
+% *** GRAPHICS RELATED PACKAGES ***
+\ifCLASSINFOpdf
+   \usepackage[pdftex]{graphicx}
+\else
+\fi
+
+% *** MATH PACKAGES ***
+\usepackage[cmex10]{amsmath}
+\usepackage{amssymb}
+\usepackage{color}
+% Page numbers only; no journal-specific header or footer
+\pagestyle{plain}
+
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{float}
+\usepackage{url}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+
+\graphicspath{{figures/}}
+
+\begin{document}
+
+% paper title
+\title{An Auction-House Software Stack for Coordinated Multi-Robot Task Allocation and Collision Avoidance in Warehouse and Hospital Simulation}
+
+% author names and affiliations
+\author{\IEEEauthorblockN{Arvind Shewate}
+\IEEEauthorblockA{Department of Robotics \\and Automation,\\
+Symbiosis Institute of Technology,\\
+Symbiosis International \\ (Deemed University) Pune, India.\\
+}
+\and
+\IEEEauthorblockN{Aryan Khanna}
+\IEEEauthorblockA{Department of Robotics \\and Automation,\\
+Symbiosis Institute of Technology,\\
+Symbiosis International \\ (Deemed University) Pune, India.\\
+}
+\and
+\IEEEauthorblockN{Chinmay Pachorkar}
+\IEEEauthorblockA{Department of Robotics \\and Automation,\\
+Symbiosis Institute of Technology,\\
+Symbiosis International \\ (Deemed University) Pune, India.\\
+}
+\and
+\IEEEauthorblockN{Burhanuddin Pardawala}
+\IEEEauthorblockA{Department of Robotics \\and Automation,\\
+Symbiosis Institute of Technology,\\
+Symbiosis International \\ (Deemed University) Pune, India.\\
+}
+\and
+\IEEEauthorblockN{Manoj Kumar Shukla}
+\IEEEauthorblockA{Department of Robotics \\and Automation,\\
+Symbiosis Institute of Technology,\\
+Symbiosis International \\ (Deemed University) Pune, India.\\
+}
+}
+
+% make the title area
+\maketitle
+
+\begin{abstract}
+%\boldmath
+In a warehouse with several autonomous mobile robots (AMRs), getting one robot from A to B is no longer the hard part. The harder question is which robot should take which job, and how to stop the robots from getting in each other's way once they are moving. This paper describes the software stack we built to study that question in ROS~2 and Open-RMF warehouse and hospital simulations, and then tests it. Our coordination layer is a small ``auction house'' written in Python that sits on top of the Open Robotics Middleware Framework (Open-RMF). Whenever a task arrives, every robot places a bid equal to its estimated time of arrival (ETA): how long until it is free, plus how long the trip would take. The lowest bid wins and the task is dispatched to that robot through Open-RMF, which remains responsible for traffic management between robots. On multi-floor maps a lift detour is added when the robot is on a different floor, and we demonstrate this on the Open-RMF clinic world with six robots from two fleets. We first check the bid arithmetic by hand against the code. We then benchmark the auction against five alternatives (random assignment, round-robin, nearest-robot, an auction variant that updates its records from a shared penalty value, and a perfect-information reference) on 2,160 simulated runs in the office world covering two fleet sizes, three task arrival rates and two destination patterns, with 30 identical task streams per setting, and on a further 2,160 runs in the two-floor clinic with four or six robots. The auction reduced mean task completion time by roughly two to four times compared with random and round-robin assignment. When destinations were clustered, it also clearly beat nearest-robot assignment (28.6\,s versus 139.2\,s with three robots at high load). In the office it performed statistically indistinguishably from a version that knew every robot's true state, and in the clinic it beat nearest-robot assignment in all twelve settings. The variant's bookkeeping increased completion time by 29--41\% at high load, showing that the free-time update matters as much as the bid. The benchmark also showed a weakness: when two robots served evenly spread destinations, plain nearest-robot assignment beat the auction by keeping each robot on its own side of the map. On the physical robot, the lower-level control stack achieved 1.8\,cm lateral drift over 5\,m and about $\pm1.5^\circ$ heading accuracy.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Multi-robot task allocation; auction-based coordination; autonomous mobile robots; Open-RMF; ROS~2; collision avoidance; warehouse automation; benchmarking.
+\end{IEEEkeywords}
+
+% =====================================================================
+\section{Introduction}
+
+Warehouses are moving away from fixed conveyors and guided vehicles that follow painted lines, and towards fleets of autonomous mobile robots controlled by software. Reviews of intralogistics research describe AMRs as increasingly important precisely because they can decide routes and jobs on the fly as conditions change, instead of depending on fixed infrastructure~\cite{fragapane2021,tubis2023}.
+
+Once there is more than one robot, though, good navigation on its own is not enough. Picture two robots and one new delivery request. Both robots can physically reach the destination. If both go, they waste effort and may block each other in an aisle. If the request always goes to whichever robot is nearest, that robot may already be in the middle of another job while the other robot sits idle. Someone, or something, has to decide who does what, and that decision affects how crowded the aisles get afterwards.
+
+This is the classical \emph{multi-robot task allocation} (MRTA) problem: assign tasks to robots in a way that minimises some cost~\cite{gerkey2004}. One well-studied family of solutions borrows the idea of an auction. Each robot works out how expensive a task would be for \emph{itself}, sends that number as a bid, and a coordinator gives the task to the best bidder. Gerkey and Matari\'c showed this working for dynamic task allocation in their MURDOCH system, and later work analysed market-based coordination and bidding rules in general~\cite{gerkey2002,dias2006,tovey2005,lagoudakis2005}. Auctions suit warehouses well because each robot already knows where it is and what it is doing, so it is the natural party to estimate its own cost.
+
+We built such an auction on top of Open-RMF. Open-RMF is designed to manage traffic and tasks for robot fleets that share space: it keeps a schedule of where every robot plans to be and when, and it starts a negotiation when two plans conflict~\cite{rmffaq,rmfdemos}. Our auction does \emph{not} replace that machinery. It works one level higher. The auction decides which robot should attempt a task, and Open-RMF decides how that robot's path fits safely alongside everyone else's.
+
+This paper makes three contributions:
+\begin{enumerate}
+  \item \textbf{A documented, practical pipeline.} We describe how we went from a simple idea (``bid your ETA'') to a running system: defining the bid, handling robots that are already busy, choosing the winner, checking the arithmetic by hand, wiring the result into Open-RMF, and connecting it to a physical robot built on ROS~2, SLAM Toolbox, Nav2, a Raspberry Pi~5, an Arduino Nano, LiDAR, wheel encoders and an IMU.
+  \item \textbf{A fair, repeatable benchmark.} We compare the auction against five alternatives on identical task streams, with 30 repetitions per setting and paired statistical tests, so the results are not one lucky run.
+  \item \textbf{An honest account of where the method works and where it does not.} The benchmark shows when the busy-time penalty helps a lot, when it does not matter, when it actually hurts, and how much the auction depends on updating each winner's free time from its own bid.
+\end{enumerate}
+
+We do not claim a new optimal path planner. The value of this work is a transparent, testable allocation layer and a clear picture of how it behaves.
+
+The rest of the paper is organised as follows. Section~\ref{sec:related} reviews related work. Section~\ref{sec:system} describes the system and states the problem precisely. Section~\ref{sec:method} explains the auction step by step. Section~\ref{sec:manual} checks the arithmetic by hand. Section~\ref{sec:sim} covers the Open-RMF office and clinic simulations and the physical robot. Section~\ref{sec:bench} sets out the benchmark, Section~\ref{sec:results} presents the office and clinic results, Section~\ref{sec:discussion} discusses them and lists limitations, and Section~\ref{sec:conclusion} concludes.
+
+% =====================================================================
+\section{Literature Review}
+\label{sec:related}
+
+\subsection{Market-Based Task Allocation}
+
+The idea of announcing a task and letting workers respond with offers goes back to the Contract Net Protocol, in which a manager broadcasts a task and capable nodes reply with proposals~\cite{smith1980}. Robotics turned this into working task allocation. Gerkey and Matari\'c's MURDOCH system used publish/subscribe messaging and auctions to approximate efficient use of resources in a distributed way~\cite{gerkey2002}. Their later taxonomy connected MRTA to known optimisation problems and separated \emph{instantaneous} allocation, where all tasks are known at once, from \emph{sequential} allocation, where tasks keep arriving~\cite{gerkey2004}. Our warehouse is the sequential kind.
+
+Dias et al.\ surveyed market-based multi-robot coordination and found that task allocation, bidding, negotiation and robustness recur as reusable patterns across many domains~\cite{dias2006}. Lagoudakis et al.\ showed that even simple bidding rules can be analysed against explicit performance targets~\cite{lagoudakis2005}, and Tovey et al.\ showed how to derive a bidding rule from a team objective~\cite{tovey2005}. The lesson from that last paper matters here: the bid formula is not a cosmetic detail. Whatever the robots bid \emph{is} the objective the team ends up optimising.
+
+With that in mind, we kept our bid deliberately small. We do not use combinatorial auctions or bundle tasks together. Each task is a single delivery, and each robot produces one number based on distance and time. This keeps the logic easy to audit, cheap to compute, and easy to debug next to ROS~2 nodes.
+
+\subsection{Collision Avoidance and Multi-Agent Path Finding}
+
+Deciding \emph{who} goes and deciding \emph{how} they move without colliding are related but different problems. At the planning level, cooperative pathfinding searches over space and time together so that robot paths do not meet~\cite{silver2005}. Conflict-Based Search (CBS) solves multi-agent path finding (MAPF) by resolving conflicts in a high-level tree while planning each robot separately at the low level~\cite{sharon2015}. For warehouses where tasks keep arriving, lifelong MAPF and multi-agent pickup-and-delivery are closer to reality~\cite{ma2019,li2021}. These works also show why a warehouse should not be treated as ``assign once, then let everyone drive independently''.
+
+Other methods work with continuous motion. Reciprocal Velocity Obstacles let each robot adjust its velocity while assuming the others will also adjust theirs~\cite{vandenberg2008}. The Dynamic Window Approach reasons directly about velocities the robot can actually reach~\cite{fox1997}. Bennewitz et al.\ showed that choosing good priorities makes decoupled planning more likely to succeed~\cite{bennewitz2002}, and de Wilde et al.\ resolved conflicts through structured cooperative moves~\cite{dewilde2013}. Continuous-time MAPF is especially relevant to real robots, because whether two robots collide depends on \emph{when} they are somewhere, not just \emph{where}~\cite{andreychuk2022}.
+
+Together these results support a layered design: one layer chooses which robot does a job, and another makes sure the resulting paths are safe. Open-RMF is built this way. A schedule database holds intended trajectories and conflicts trigger negotiation between fleet adapters~\cite{rmffaq}. Our auction does not check path safety itself. It names a winner and relies on Open-RMF for the traffic side.
+
+\subsection{Warehouse and Software Context}
+
+Recent intralogistics research stresses the growing role of AMRs in warehouse planning and control~\cite{fragapane2021}. Large-scale warehouse models combine assignment, routing, synchronisation and throughput in one formulation~\cite{zhen2025}, and a systematic review of Warehouse~4.0 research lists autonomous vehicles, IoT and real-time information sharing among the key technologies~\cite{tubis2023}.
+
+On the software side, ROS~2 is the standard modular middleware for modern robots~\cite{macenski2022}. Nav2 provides planning, control, recovery and behaviour-tree orchestration for navigation~\cite{macenski2023}, and SLAM Toolbox provides 2-D LiDAR mapping and localisation~\cite{macenski2021}. We use these as infrastructure and put the auction on top. Because of this separation, the auction does not depend on motor-control code, and the same allocation logic can be tested in simulation before it runs on hardware.
+
+Table~\ref{tab:review} summarises the reviewed work and the role each plays in this paper.
+
+\begin{table}[!t]
+\centering
+\footnotesize
+\caption{Summary of reviewed work and its role in this paper.}
+\label{tab:review}
+\begin{tabularx}{\columnwidth}{@{}p{0.9cm}p{2.1cm}X@{}}
+\toprule
+Ref. & Approach & Role in this paper \\
+\midrule
+\cite{smith1980} & Contract Net Protocol & Manager broadcasts a task; capable nodes reply with proposals \\
+\cite{gerkey2002} & MURDOCH auctions & Auctions for dynamic task allocation \\
+\cite{gerkey2004} & MRTA taxonomy & Instantaneous vs.\ sequential allocation; ours is sequential \\
+\cite{dias2006} & Market-based survey & Allocation, bidding, negotiation and robustness as reusable patterns \\
+\cite{tovey2005,lagoudakis2005} & Bidding rules & The bid \emph{is} the objective the team optimises \\
+\cite{silver2005,sharon2015} & Cooperative pathfinding, CBS & Space-time conflict resolution (not done by the auction) \\
+\cite{ma2019,li2021} & Lifelong MAPF / MAPD & Continuously arriving warehouse tasks \\
+\cite{vandenberg2008,fox1997} & RVO, DWA & Continuous-motion collision avoidance \\
+\cite{bennewitz2002,dewilde2013,andreychuk2022} & Priorities, push-and-rotate, continuous-time MAPF & Decoupled and time-aware conflict resolution \\
+\cite{rmffaq,rmfdemos} & Open-RMF & Traffic schedule and negotiation layer under the auction \\
+\cite{macenski2022,macenski2023,macenski2021} & ROS~2, Nav2, SLAM Toolbox & Navigation and localisation infrastructure \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =====================================================================
+\section{Proposed System Architecture}
+\label{sec:system}
+
+\subsection{The Software Stack}
+
+The full system has five layers, shown in Fig.~\ref{fig:layers}:
+\begin{enumerate}
+  \item \textbf{Task generation.} A web dashboard creates a warehouse request, for example after a package has been classified, or when a user clicks a destination. MQTT, a lightweight publish/subscribe protocol designed for constrained IoT devices~\cite{mqtt5}, carries monitoring data and commands between the browser and the robot.
+  \item \textbf{Auction coordination.} \texttt{auction\_house.py} receives the request, looks at the stored state of each robot, computes each robot's ETA bid, and picks the lowest.
+  \item \textbf{Fleet and traffic management.} Open-RMF turns the winning assignment into a navigation task and handles traffic scheduling and conflict resolution between robots.
+  \item \textbf{Navigation.} On each robot, Nav2 takes a goal pose and drives there, while SLAM Toolbox and localisation nodes keep track of where the robot is.
+  \item \textbf{Low-level control.} On the physical robot, a Raspberry Pi~5 runs the high-level software and an Arduino Nano drives the motors and reads the sensors (encoders and IMU) using PID control.
+\end{enumerate}
+
+\begin{figure}[!t]
+\centering
+\setlength{\fboxsep}{4pt}
+\begin{tabular}{c}
+\fbox{\parbox{0.85\columnwidth}{\centering\textbf{Task source}\\ \footnotesize dashboard / dispatch / package destination}}\\[-1pt] $\downarrow$ \\[-1pt]
+\fbox{\parbox{0.85\columnwidth}{\centering\textbf{Auction house}\\ \footnotesize task broadcast, bid calculation, winner selection, re-auction}}\\[-1pt] $\downarrow$ \\[-1pt]
+\fbox{\parbox{0.85\columnwidth}{\centering\textbf{Open-RMF}\\ \footnotesize fleet adapters, traffic schedule, negotiation}}\\[-1pt] $\downarrow$ \\[-1pt]
+\fbox{\parbox{0.85\columnwidth}{\centering\textbf{ROS~2 navigation}\\ \footnotesize Nav2 + SLAM Toolbox + localisation}}\\[-1pt] $\downarrow$ \\[-1pt]
+\fbox{\parbox{0.85\columnwidth}{\centering\textbf{Robot controller}\\ \footnotesize Raspberry Pi~5 + Arduino Nano + PID + encoders/IMU}}
+\end{tabular}
+\caption{Layered software architecture. The auction house decides which robot takes a task; Open-RMF keeps the robots' trajectories compatible with each other.}
+\label{fig:layers}
+\end{figure}
+
+This master--slave split keeps fleet-level logic out of the motor-control code. Each layer only has to answer its own question, which makes the system easier to test and replace piece by piece.
+
+\subsection{The Task Model}
+
+Let the robots be $R = \{1, \dots, N\}$. A task $\tau$ asks for a robot at a destination $g = (x_g, y_g)$. Each robot $i$ keeps two pieces of remembered state:
+\begin{itemize}
+  \item its position $q_i = (x_i, y_i)$, which is where it will be once its current job is done, and
+  \item its predicted free time $f_i$, the moment it is expected to become available again.
+\end{itemize}
+On multi-floor maps, each position also carries its floor (level), and each robot belongs to a fleet whose navigation graph may reach only some of the destinations (Section~\ref{sec:clinic}).
+
+\subsection{The Bid}
+
+The bid answers one question: \emph{if this robot took the task, how long until it would arrive?} It has two parts.
+
+\paragraph{Travel time} First, the straight-line (Euclidean) distance from the robot to the destination:
+\begin{equation}
+  d_i = \sqrt{(x_i - x_g)^2 + (y_i - y_g)^2}.
+  \label{eq:dist}
+\end{equation}
+Dividing by a speed gives a travel time. In the office world the code uses one shared simulated speed, $v_s = 30.0$ coordinate units per second, for every robot:
+\begin{equation}
+  t_i = \frac{d_i}{v_s}.
+  \label{eq:travel}
+\end{equation}
+
+\paragraph{Waiting penalty} A robot that is still busy cannot start straight away. If the current time is $t$, it has to wait $f_i - t$ before it can even begin. A robot that is already free waits zero, never a negative amount:
+\begin{equation}
+  p_i(t) = \max\bigl(0,\; f_i - t\bigr).
+  \label{eq:penalty}
+\end{equation}
+
+\paragraph{The full bid} Adding the two gives the estimated time of arrival:
+\begin{equation}
+  b_i(t) = p_i(t) + t_i = \max\bigl(0,\; f_i - t\bigr) + \frac{d_i}{v_s}.
+  \label{eq:bid}
+\end{equation}
+The robot with the lowest $b_i(t)$ wins.
+
+This is a \emph{minimum-ETA} rule, not a weighted mix of several objectives. Features such as real route length, battery level or congestion are not part of it. We treat them as possible extensions and come back to them in Section~\ref{sec:discussion}. Because the distance is a straight line, it ignores walls and aisles and therefore underestimates the real trip. The auction is best seen as a quick heuristic placed above Open-RMF, not as a full multi-agent planner.
+
+% =====================================================================
+\section{How the Auction Works}
+\label{sec:method}
+
+\subsection{Announcing a Task and Collecting Bids}
+
+The auction lives in a single interactive Python program, \texttt{auction\_house.py}~\cite{autonomousbot}. The program holds a fixed list of named locations for each supported map, the simulated robots (\texttt{tinyRobot1}--\texttt{tinyRobot3} in the office), each fleet's speed, and each robot's remembered position and free time. A user types a destination, by name or by its number in the list, and the auction starts.
+
+An important design choice is that \emph{every} robot bids, including robots that are busy. A simpler design would only let idle robots bid. That throws information away. A robot that will be free in two seconds and is right next to the destination is often a better choice than an idle robot on the far side of the building. By turning ``busy'' into a number of seconds of waiting, the auction can compare busy and free robots fairly.
+
+\subsection{Choosing the Winner}
+
+For the chosen destination, the program computes each robot's distance, travel time and penalty, adds them up, and keeps the lowest bid. When the loop ends, the robot holding the lowest bid is the winner; ties go to whichever robot is listed first. This is a centralised, one-shot auction: one coordinator evaluates everyone's stored state and picks the minimum. It costs one distance calculation and one addition per robot, so the work grows linearly with fleet size, $O(N)$, and no sorting is needed. Algorithm~\ref{alg:auction} summarises the procedure.
+
+\begin{algorithm}[!t]
+\caption{ETA-based auction used in the simulation}
+\label{alg:auction}
+\begin{algorithmic}[1]
+\Require target location $g$, robot set $R$, speed $v_s$
+\State read the current time $t$
+\State $\textit{best} \gets \infty$, \; $\textit{winner} \gets \varnothing$
+\For{each robot $i \in R$}
+  \State $p_i \gets \max(0, f_i - t)$ \Comment{waiting penalty}
+  \State $d_i \gets \sqrt{(x_i - x_g)^2 + (y_i - y_g)^2}$
+  \State $b_i \gets p_i + d_i / v_s$ \Comment{ETA bid}
+  \If{$b_i < \textit{best}$}
+    \State $\textit{best} \gets b_i$, \; $\textit{winner} \gets i$
+  \EndIf
+\EndFor
+\State dispatch $g$ to \textit{winner} through Open-RMF
+\State update \textit{winner}'s position to $g$ and its free time (Eq.~\ref{eq:update})
+\State wait for the next task and repeat
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Dispatching Through Open-RMF}
+
+Once a winner is chosen, the program runs a ROS~2 command of the form
+\begin{verbatim}
+ros2 run rmf_demos_tasks \
+  dispatch_go_to_place -p <target> \
+  -F <fleet> -R <winner> --use_sim_time
+\end{verbatim}
+The \texttt{-F} and \texttt{-R} flags name the fleet and the robot explicitly, so the auction result is not just printed to the screen: it actually forces Open-RMF to use that robot. As the code notes, \texttt{-R} only takes effect together with \texttt{-F}; without the fleet name RMF falls back to its own dispatcher and may pick a different robot. The Open-RMF demos supply the shared world, the robots' navigation graph and the task interfaces~\cite{rmfdemos}. From this point on, Open-RMF manages how the winner's path interacts with the other robots.
+
+\subsection{Remembering Who Is Busy}
+
+After dispatch, the program updates the winner's memory. Its position becomes the destination, since that is where it will be when the job ends. Its free time is pushed forward by the trip time plus a fixed five seconds for docking and turning:
+\begin{equation}
+  f_w \leftarrow \max(t,\, f_w) + t_w + 5,
+  \label{eq:update}
+\end{equation}
+where $w$ is the winner and $t_w$ is \emph{its own} estimated travel time. The $\max(t, f_w)$ term means that if the winner was already busy, the new job is queued after its current one instead of overlapping it.
+
+This memory is what makes the auction sequential. A robot that has just won a task carries a waiting penalty into the next auction, so it bids higher and the next task may go to someone else, even if the busy robot is geographically closer. Section~\ref{sec:manual} works through exactly this case.
+
+\subsection{A Shared-Penalty Variant}
+\label{sec:bug}
+
+Eq.~\eqref{eq:update} needs the winner's own trip time. A simpler way to write the bidding loop keeps only one penalty variable, which is overwritten for each robot, and recovers the winner's trip time afterwards as the winning bid minus that variable. The variable then holds the penalty of the \emph{last robot in the loop}, not the winner's, so whenever the two penalties differ the winner's free time is recorded wrongly and later bids inherit the error. Our implementation stores each robot's penalty and travel time with its own bid and updates the winner from that record. We keep the shared-penalty version as a comparison method in Section~\ref{sec:bench}, because it shows how much the auction depends on accurate bookkeeping rather than on the bid formula alone.
+
+\subsection{What the Auction Does and Does Not Do About Collisions}
+
+The auction does not check whether trajectories intersect, compute velocity obstacles or run a MAPF search. Its contribution to collision avoidance is indirect: by putting robot occupancy into the bid, it avoids piling tasks onto one robot and spreads robots across different jobs, which reduces contention before anyone starts moving. Real trajectory deconfliction remains Open-RMF's job, through its schedule of intended trajectories and its negotiation when trajectories or shared resources clash~\cite{rmffaq}. This is consistent with the market-based literature, where assignment and motion coordination are treated as related but separate decisions~\cite{gerkey2002,dias2006}.
+
+\subsection{Recovery and Re-Auction}
+
+The current implementation is intentionally lightweight. If a task needs reassigning, the same auction can simply run again with the updated state, because the program keeps each robot's \texttt{pos} and \texttt{free\_after} between auctions. A production system would add explicit task-completion callbacks, communication timeouts, fault states and route-feasibility replies from the fleet manager, instead of relying only on predicted free times.
+
+% =====================================================================
+\section{Checking the Arithmetic by Hand}
+\label{sec:manual}
+
+\subsection{Why Bother}
+
+Before trusting the auction inside ROS~2, we reduced it to plain arithmetic that anyone can check with a calculator. This gives an independent reference answer. It matters because a multi-robot allocator can \emph{look} like it is working (robots move, tasks finish) while coordinate frames, units or state updates are quietly wrong.
+
+\subsection{First Auction: The Hardware Room}
+
+For a two-robot example, the program starts \texttt{tinyRobot1} and \texttt{tinyRobot2} at $R_1 = (1232.42,\, 658.57)$ and $R_2 = (2412.58,\, 627.50)$, and defines the \texttt{hardware\_2} destination at $(2474.55,\, 885.64)$~\cite{autonomousbot}. Both robots start free, so both penalties are zero.
+
+\paragraph{Step 1: distances} Using Eq.~\eqref{eq:dist}:
+\begin{align}
+  d_1 &= \sqrt{1242.13^2 + 227.07^2} = 1262.714, \\
+  d_2 &= \sqrt{61.97^2 + 258.14^2} = 265.474.
+\end{align}
+
+\paragraph{Step 2: travel times} Dividing by $v_s = 30.0$:
+\begin{align}
+  t_1 &= 1262.714 / 30 = 42.090\ \text{s}, \\
+  t_2 &= 265.474 / 30 = 8.849\ \text{s}.
+\end{align}
+
+\paragraph{Step 3: bids} With zero penalties, the bids equal the travel times (Table~\ref{tab:manual}). $R_2$ has the lower bid and wins, which is exactly what the code selects.
+
+\begin{table}[!t]
+\centering
+\footnotesize
+\caption{Hand calculation of the first auction (destination \texttt{hardware\_2}).}
+\label{tab:manual}
+\begin{tabular}{lcccc}
+\toprule
+Robot & $d_i$ (units) & $v_s$ (units/s) & Penalty (s) & Bid $b_i$ (s) \\
+\midrule
+$R_1$ & 1262.714 & 30.0 & 0.000 & 42.090 \\
+$R_2$ & 265.474  & 30.0 & 0.000 & \textbf{8.849} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Second Auction: When the Closer Robot Is Busy}
+
+Now the memory starts to matter. After winning, $R_2$'s free time becomes $8.849 + 5 = 13.849$\,s and its position becomes the hardware room. Suppose the next task, the \texttt{pantry} at $(1990.00,\, 638.36)$, arrives one second later, at $t = 1$\,s.
+\begin{itemize}
+  \item $R_1$ is free and $757.850$ units from the pantry: bid $= 0 + 757.850/30 = 25.262$\,s.
+  \item $R_2$ is only $544.000$ units away, but it is still busy for $13.849 - 1 = 12.849$\,s: bid $= 12.849 + 544.000/30 = 12.849 + 18.133 = 30.982$\,s.
+\end{itemize}
+$R_1$ wins even though $R_2$ is closer. This is the whole point of the waiting penalty: it stops the allocator from always picking the nearest robot and turns it into a simple form of load balancing. Our benchmark simulator reproduces all of these numbers exactly, which confirms that it implements the same rule as the code.
+
+% =====================================================================
+\section{Simulation and Implementation}
+\label{sec:sim}
+
+\subsection{The Open-RMF Office Scenario}
+
+The swarm simulation runs on the Open-RMF demonstrations. The public \texttt{rmf\_demos} repository provides an office world with robot fleets, task dispatching, schedule visualisation and traffic management demos~\cite{rmfdemos}. Our workflow launches the office world and then starts the auction in a second terminal:
+\begin{verbatim}
+source ~/rmf_ws/install/setup.bash
+ros2 launch rmf_demos_gz office.launch.xml
+# in a separate terminal:
+python3 auction_house.py
+\end{verbatim}
+All robots live in the same office world. The auction therefore sees several candidates for each task, and Open-RMF sees all their resulting trajectories in one shared schedule. The two layers are tested together, not as separate toy programs. Fig.~\ref{fig:rmf} shows the simulation: two robots on the office navigation graph, with the orange lanes marking the shared traffic network. What matters is not how the map looks but the fact that the robots share one traffic environment and can therefore get in each other's way. A third office robot is added by \texttt{rmf\_demos\_tinyRobot3.patch}, which turns the unused dead-end spur waypoint in the office's lower cubicle aisle $(1365,\,1120)$ into \texttt{tinyRobot3\_charger} and registers \texttt{tinyRobot3} in the office fleet configuration~\cite{autonomousbot}.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_rmf_office.jpg}
+\caption{Open-RMF office simulation with two robots on the shared navigation graph used for the task-allocation experiments.}
+\label{fig:rmf}
+\end{figure}
+
+\subsection{Multi-Floor Clinic Scenario}
+\label{sec:clinic}
+
+The same program also runs on the two-floor Open-RMF clinic world (\texttt{python3 auction\_house.py --map clinic}). Every robot that can reach the target bids its ETA: how long until it is free, plus its travel time. On multi-floor maps a lift detour is added when the robot is on a different floor. The lowest bid wins.
+
+\paragraph{Robots and fleets} The stock clinic spawns \texttt{deliveryRobot\_1/2} on L1 and \texttt{tinyRobot\_1/2} on L2. The patch \texttt{rmf\_demos\_clinic\_6bots.patch} adds one robot per floor: \texttt{deliveryRobot\_3} on L1, which spawns and charges at \texttt{L1\_sub\_waiting\_area\_5}, and \texttt{tinyRobot\_3} on L2, which spawns and charges at \texttt{L2\_sub\_waiting\_area\_4}. Both are existing parking spots on dead-end spurs with at least 3.7\,m clear of furniture, so no new lanes are needed~\cite{autonomousbot}. This gives three robots per floor and six in total.
+
+\paragraph{Reachability} The two fleets cover different waypoints. \texttt{tinyRobot}'s nav graph only reaches part of L1, so a robot that can't reach the target sits that auction out. The robots' own charger waypoints are left out of the destination list, so the auction never sends a robot onto a parked one. The clinic list has 22 destinations, 13 on L1 and 9 on L2.
+
+\paragraph{Fleet speeds} Speeds come from the fleet configurations and are converted to map pixels with the clinic map scale of about 0.0269\,m/px: \texttt{deliveryRobot} moves at 0.7\,m/s (about 26.0\,px/s) and \texttt{tinyRobot} at 0.5\,m/s (about 18.6\,px/s).
+
+\paragraph{Lift detour} When the robot's floor differs from the destination's, the straight-line trip is replaced by a detour through the best of the clinic's four lifts at positions $\ell$, plus a fixed lift time $T_{\text{lift}} = 20$\,s to call, ride and exit a lift:
+\begin{equation}
+  t_i = \min_{\ell}\frac{\lVert q_i - \ell\rVert + \lVert \ell - g\rVert}{v_{f(i)}} + T_{\text{lift}},
+  \label{eq:lift}
+\end{equation}
+where $v_{f(i)}$ is the speed of robot $i$'s fleet. The waiting penalty and the state update are unchanged from Eqs.~\eqref{eq:penalty} and~\eqref{eq:update}.
+
+\paragraph{Worked example} Table~\ref{tab:clinic} lists the bids for \texttt{L2\_sub\_waiting\_area\_1} with all six robots free at their spawn positions, as printed by \texttt{auction\_house.py} during a run of the clinic simulation (Fig.~\ref{fig:swarmview}b) and drawn on the map by \texttt{swarm\_view.py} in Fig.~\ref{fig:clinicmap}. \texttt{tinyRobot\_3} is already on the destination floor, yet \texttt{deliveryRobot\_2} wins through the lift, because its fleet is faster and its detour through the nearest lift is short. Computing Eqs.~\eqref{eq:dist}--\eqref{eq:lift} by hand from the map coordinates gives the same six bids to 0.1\,s.
+
+\begin{table}[!t]
+\centering
+\footnotesize
+\caption{Clinic auction for \texttt{L2\_sub\_waiting\_area\_1}, all robots free at their spawn positions.}
+\label{tab:clinic}
+\begin{tabular}{llcc}
+\toprule
+Robot & Start floor & Route & Bid (s) \\
+\midrule
+deliveryRobot\_2 & L1 & via lift & \textbf{43.4} \\
+tinyRobot\_3     & L2 & same floor & 46.0 \\
+deliveryRobot\_1 & L1 & via lift & 46.1 \\
+deliveryRobot\_3 & L1 & via lift & 76.3 \\
+tinyRobot\_2     & L2 & same floor & 102.0 \\
+tinyRobot\_1     & L2 & same floor & 103.8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Fig.~\ref{fig:clinicgz} shows a later auction in the running Gazebo clinic, for \texttt{L1\_sub\_waiting\_area\_3}. Here three \texttt{deliveryRobot}s are busy and bid with penalties of 8.6, 13.3 and 17.1\,s, while the three free \texttt{tinyRobot}s must travel via lift to L1 and bid 57.8, 59.3 and 91.3\,s. \texttt{deliveryRobot\_1} wins with 39.5\,s despite being busy, which is the busy-versus-free comparison of Section~\ref{sec:manual} on a multi-floor map.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_clinic_auction_gazebo.jpeg}
+\caption{Auction terminal (left) and the Gazebo clinic world (right). Three busy \texttt{deliveryRobot}s and three free \texttt{tinyRobot}s bid for \texttt{L1\_sub\_waiting\_area\_3}; the free robots' bids include the lift detour to L1.}
+\label{fig:clinicgz}
+\end{figure}
+
+\subsection{2-D Swarm View}
+
+\texttt{swarm\_view.py} draws every floor side by side (L1 \textbar{} L2 for the clinic) from the \texttt{building.yaml}: walls, doors, lanes, waypoints and lifts. On top of that it shows each robot, live from \texttt{/fleet\_states}, coloured by fleet, and the last auction from \texttt{auction\_house.py}: a star on the target, a dashed line from the winner, and the bids along the bottom~\cite{autonomousbot}. Fig.~\ref{fig:swarmview} shows it next to the auction terminal during a simulation run, and Fig.~\ref{fig:clinicmap} shows its rendering of the auction in Table~\ref{tab:clinic}.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_video_six_bidders.jpg}\\[2pt]
+{\footnotesize (a) Start-up: the six bidders, and the previous auction on the swarm view}\\[4pt]
+\includegraphics[width=\columnwidth]{fig_clinic_swarm_view.jpg}\\[2pt]
+{\footnotesize (b) Auction for \texttt{L2\_sub\_waiting\_area\_1} (Table~\ref{tab:clinic})}
+\caption{Screen captures from a run of the clinic simulation: the auction terminal and the 2-D swarm view of floors L1 and L2, with the target marked by a star and the bids listed along the bottom.}
+\label{fig:swarmview}
+\end{figure}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{fig_clinic_map_auction.png}
+\caption{The clinic auction of Table~\ref{tab:clinic} rendered by \texttt{swarm\_view.py} from the patched clinic \texttt{building.yaml}: walls, doors, the two fleets' lanes, the four lifts and the six robots at their spawn points (orange: \texttt{deliveryRobot}, blue: \texttt{tinyRobot}). The winner \texttt{deliveryRobot\_2} (ringed) is on L1 and reaches the target on L2 through lift 24/25.}
+\label{fig:clinicmap}
+\end{figure*}
+
+\subsection{Robot State Interface}
+
+Each robot gives the auction at least its identifier, position, current task state and estimated speed. A production version could add battery level, payload capacity, fault state or remaining route length. The physical robot already publishes odometry and velocity as ROS~2 topics and bridges them to a web dashboard over MQTT, which would also be a natural way to feed the auction.
+
+\subsection{Navigation and the Physical Robot}
+
+Nav2 handles autonomous navigation, and SLAM Toolbox provides 2-D LiDAR mapping~\cite{macenski2023,macenski2021}. The physical robot is a two-wheel differential-drive platform. For localisation, the IMU is fused through an error-state Kalman filter (ESKF), plus LiDAR scan-matching odometry (RF2O), with an RPLIDAR for mapping~\cite{autonomousbot}. The Raspberry Pi handles mapping, navigation and dashboard communication; the Arduino Nano handles motor control and sensor reading. The physical control experiments used PI tuning with $K_p = 7.5$, $K_i = 0.25$ and $K_d = 0$, and measured 1.8\,cm lateral drift over 5\,m with about $\pm1.5^\circ$ heading accuracy. These figures describe the lower layers, not the auction, but they matter: an allocation is only useful if the chosen robot then drives its route predictably.
+
+The web dashboard (Fig.~\ref{fig:dash}) shows odometry, commanded velocity, an ETA field, MQTT connection status, a colour-classification result and an emergency stop. It is an operational window onto the ROS~2 stack, not the fleet optimiser itself.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_dashboard.jpg}
+\caption{Project dashboard showing odometry, commanded velocity, ETA, MQTT connection state, colour classification and an emergency stop.}
+\label{fig:dash}
+\end{figure}
+
+% =====================================================================
+\section{Benchmark Design}
+\label{sec:bench}
+
+The hand calculations show the code does what we intended. They do not show whether what we intended is any \emph{good}. For that we need to compare it with other ways of assigning tasks, under many conditions, many times over. This section explains how we did that.
+
+\subsection{Why We Did Not Benchmark Inside Gazebo}
+
+Running hundreds of experiments in the full Open-RMF and Gazebo simulation would be very slow: each run plays out in near real time and renders a 3-D world we do not need for this question. We therefore wrote a lightweight simulator in plain Python that keeps everything the auction actually depends on and drops the rest. It imports the named locations, robot start positions, fleet speeds, reachability, lifts and ETA function directly from \texttt{auction\_house.py}, and uses the same five-second docking allowance and 20\,s lift time. The 2,160 office runs complete in about six seconds. The trade-off is that it does not run Open-RMF's traffic negotiation, which we account for in Section~\ref{sec:limits}. We ran the same design on the office world (Section~\ref{sec:results}) and on the two-floor clinic (Section~\ref{sec:clinicresults}). The simulator and its raw results are available~\cite{autonomousbot}.
+
+\subsection{How the Simulator Works}
+
+\paragraph{Tasks} Tasks arrive one after another at random times. The gaps between arrivals follow an exponential distribution (a Poisson arrival process), which is the standard way to model independent requests. Each task names one of the map's locations (ten in the office, 22 in the clinic).
+
+\paragraph{Robots} Each robot works through the tasks it has been given in order. A task starts when the robot is both free and the task has arrived, the robot drives to the destination, spends five seconds docking, and the task is done. In the clinic, a robot on the wrong floor drives to the best lift, rides it for 20\,s and continues on the other floor, and robots whose fleet cannot reach a destination are left out by every method.
+
+\paragraph{Real paths are longer than straight lines} If the simulated robots drove in perfect straight lines at exactly 30 units/s, the auction's ETA would always be exactly right, which is unrealistic. In the real office, walls and aisles force detours. To capture this, every task is given a random detour factor between 1.0 and 1.4: the real trip is the straight-line distance multiplied by that factor (the lift ride itself is not stretched). The auction never sees this factor, so its predictions are only estimates, as they would be in a real building. The range 1.0--1.4 is our assumption, not a measurement of the office map.
+
+\paragraph{Fairness} Every method is run on exactly the same task stream, with the same arrival times, destinations and detour factors. Any difference between methods therefore comes from the allocation decisions alone, not from one method getting an easier set of tasks.
+
+\subsection{The Six Methods Compared}
+
+\begin{enumerate}
+  \item \textbf{Random.} Each task goes to a randomly chosen robot. This is the floor that any sensible method should beat.
+  \item \textbf{Round-robin.} Robots take turns. This balances the \emph{number} of tasks but ignores geography.
+  \item \textbf{Nearest robot.} The auction with the waiting penalty switched off, so the task goes to whichever robot will end up closest. This is the most important comparison because it isolates what the penalty adds.
+  \item \textbf{Auction (shared-penalty variant).} The same bid, but the winner's free time is updated from a single shared penalty value, as described in Section~\ref{sec:bug}. It is labelled ``variant'' in the tables.
+  \item \textbf{Auction.} The minimum-ETA bid with each robot's penalty and travel time stored with its own bid, so the winner is updated correctly. This is the method we propose, exactly as in \texttt{auction\_house.py}.
+  \item \textbf{Auction with true state (``oracle'').} The same minimum-ETA rule, but instead of estimates it reads each robot's true free time and true path length, including the detour, straight from the simulator. No real system can do this. It serves as a reference that answers one question: \emph{how much better would the auction be if its predictions were perfect?}
+\end{enumerate}
+
+\subsection{Experimental Settings}
+
+We varied three things:
+\begin{itemize}
+  \item \textbf{Fleet size:} 2 robots (\texttt{tinyRobot1} and \texttt{tinyRobot2} at their start positions) or 3 robots (adding \texttt{tinyRobot3} at its charger in the lower cubicle aisle, $(1365,\,1120)$).
+  \item \textbf{Load:} on average one task every 30\,s (low), 15\,s (medium) or 8\,s (high).
+  \item \textbf{Destination pattern:} \emph{uniform}, where every location is equally likely, or \emph{hotspot}, where 70\% of tasks are drawn from four locations on the east side of the office (\texttt{hardware\_2}, \texttt{lounge}, \texttt{patrol\_A2} and \texttt{pantry}) and the other 30\% from all ten locations, so about 82\% of tasks end at the hotspot. The hotspot pattern mimics a busy packing area that attracts most of the traffic.
+\end{itemize}
+That gives $2 \times 3 \times 2 = 12$ settings. The clinic uses the same design with 4 robots (the stock \texttt{deliveryRobot\_1/2} and \texttt{tinyRobot\_1/2}) or 6 robots (the patched fleet), loads of one task every 40, 20 or 10\,s because clinic trips are longer, and the four \texttt{L1\_right\_*} rooms as the hotspot. Each setting was run with 30 different random task streams (seeds) of 40 tasks each, and all six methods were run on every stream: $12 \times 30 \times 6 = 2{,}160$ runs in total.
+
+To give a sense of scale: under a sensible allocation, a task takes a robot roughly 20--25\,s including docking. Two robots can therefore keep up with low load, are close to their limit at medium load, and are overloaded at high load, where tasks arrive faster than they can be finished and queues keep growing. Three robots are close to their limit at high load. The high-load results therefore show how each method copes when the fleet is stretched.
+
+\subsection{What We Measured}
+
+\begin{itemize}
+  \item \textbf{Mean task completion time} (our main metric): the time from a task's arrival until the robot has finished docking at the destination, averaged over all tasks. This is what a warehouse customer actually experiences.
+  \item \textbf{95th-percentile completion time, mean waiting time and makespan} (time until the last task is done), recorded for completeness in the released data.
+  \item \textbf{Total distance travelled}, as a stand-in for energy use and wear.
+  \item \textbf{Load imbalance:} the coefficient of variation (standard deviation divided by mean) of each robot's total busy time. Zero means perfectly shared work; larger values mean one robot does most of it.
+  \item \textbf{ETA error:} for each task, the gap between when the method \emph{predicted} the robot would finish and when it \emph{actually} finished. This tells us how accurate each method's internal picture of the fleet is.
+  \item \textbf{Close encounters:} the number of times two robots come within 60 coordinate units of each other while at least one is moving. In the clinic only robots on the same floor count. This is a rough stand-in for traffic conflicts, not a count of real Open-RMF negotiations, and the 60-unit radius is our choice.
+\end{itemize}
+
+\subsection{Statistics}
+
+For each setting we report the mean over the 30 seeds with a 95\% confidence interval ($\pm1.96$ standard errors). Since every method saw the same 30 task streams, the right comparison is \emph{paired}: for each seed we compare two methods on the same stream. We used the two-sided Wilcoxon signed-rank test~\cite{wilcoxon1945} (exact when there are no ties), which works on paired differences and does not assume they are normally distributed. We compare every method against the auction and call a difference significant when $p < 0.05$.
+
+% =====================================================================
+\section{Result}
+\label{sec:results}
+
+We first report the office benchmark. Fig.~\ref{fig:completion} shows mean completion time for every method in all twelve settings, and Tables~\ref{tab:two} and~\ref{tab:three} give the exact numbers. We go through the findings one at a time, then turn to the clinic in Section~\ref{sec:clinicresults}.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.85\textwidth]{fig_completion_time.png}
+\caption{Mean task completion time by method, fleet size, destination pattern and load (lower is better). Error bars are 95\% confidence intervals over 30 task streams. Office world.}
+\label{fig:completion}
+\end{figure*}
+
+\begin{table*}[!t]
+\centering
+\footnotesize\setlength{\tabcolsep}{4pt}
+\caption{Mean task completion time (s), \textbf{two robots}, mean $\pm$ 95\% CI over 30 seeds. $^{*}$: differs significantly from the auction (paired Wilcoxon, $p<0.05$); ns: not significant. Best value per column in bold.}
+\label{tab:two}
+\begin{tabular}{lcccccc}
+\toprule
+& \multicolumn{3}{c}{Hotspot destinations} & \multicolumn{3}{c}{Uniform destinations} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Method & Low & Medium & High & Low & Medium & High \\
+\midrule
+Random            & 52.0$\pm$6.4$^{*}$ & 92.0$\pm$12.3$^{*}$ & 164.4$\pm$19.5$^{*}$ & 68.5$\pm$5.8$^{*}$ & 178.4$\pm$22.0$^{*}$ & 271.6$\pm$20.9$^{*}$ \\
+Round-robin       & 39.9$\pm$3.5$^{*}$ & 75.0$\pm$13.0$^{*}$ & 158.1$\pm$18.1$^{*}$ & 53.4$\pm$3.5$^{*}$ & 155.1$\pm$19.5$^{*}$ & 268.1$\pm$16.1$^{*}$ \\
+Nearest robot     & 28.6$\pm$2.5$^{*}$ & 67.2$\pm$11.6$^{*}$ & 149.7$\pm$14.7$^{*}$ & \textbf{28.5}$\pm$1.8$^{*}$ & \textbf{46.1}$\pm$6.2$^{*}$ & \textbf{96.4}$\pm$9.4$^{*}$ \\
+Auction (variant) & 26.4$\pm$1.8 ns & 47.3$\pm$9.2$^{*}$ & 129.1$\pm$21.8$^{*}$ & 30.7$\pm$2.9 ns & 76.1$\pm$14.2 ns & 202.6$\pm$28.7$^{*}$ \\
+Auction           & 26.0$\pm$1.5 & \textbf{43.5}$\pm$7.3 & \textbf{97.5}$\pm$14.2 & 29.9$\pm$2.4 & 69.0$\pm$12.8 & 146.0$\pm$14.4 \\
+Auction (oracle)  & \textbf{25.6}$\pm$1.7 ns & 43.5$\pm$7.2 ns & 98.2$\pm$14.7 ns & 29.6$\pm$2.1 ns & 73.8$\pm$13.3 ns & 151.3$\pm$15.2 ns \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[!t]
+\centering
+\footnotesize\setlength{\tabcolsep}{4pt}
+\caption{Mean task completion time (s), \textbf{three robots}. Same notation as Table~\ref{tab:two}.}
+\label{tab:three}
+\begin{tabular}{lcccccc}
+\toprule
+& \multicolumn{3}{c}{Hotspot destinations} & \multicolumn{3}{c}{Uniform destinations} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Method & Low & Medium & High & Low & Medium & High \\
+\midrule
+Random            & 40.9$\pm$3.2$^{*}$ & 56.1$\pm$7.3$^{*}$ & 91.9$\pm$12.4$^{*}$ & 55.4$\pm$2.9$^{*}$ & 97.2$\pm$11.4$^{*}$ & 152.4$\pm$9.4$^{*}$ \\
+Round-robin       & 31.9$\pm$2.1$^{*}$ & 43.7$\pm$5.4$^{*}$ & 72.9$\pm$9.3$^{*}$ & 43.5$\pm$1.7$^{*}$ & 68.5$\pm$6.7$^{*}$ & 134.0$\pm$10.7$^{*}$ \\
+Nearest robot     & 26.3$\pm$2.4$^{*}$ & 64.7$\pm$10.6$^{*}$ & 139.2$\pm$14.0$^{*}$ & 20.9$\pm$1.2$^{*}$ & 26.0$\pm$2.1 ns & 45.1$\pm$7.7$^{*}$ \\
+Auction (variant) & \textbf{18.5}$\pm$1.0$^{*}$ & 21.2$\pm$1.6 ns & 37.0$\pm$5.3$^{*}$ & 20.6$\pm$0.8$^{*}$ & 27.1$\pm$2.5$^{*}$ & 52.0$\pm$13.8$^{*}$ \\
+Auction           & 19.7$\pm$1.1 & 20.6$\pm$1.2 & 28.6$\pm$3.2 & \textbf{20.1}$\pm$0.8 & 25.2$\pm$1.9 & \textbf{37.0}$\pm$4.7 \\
+Auction (oracle)  & 19.7$\pm$1.1 ns & \textbf{20.5}$\pm$1.3 ns & \textbf{28.3}$\pm$3.3 ns & 20.2$\pm$0.7 ns & \textbf{25.1}$\pm$2.0 ns & 39.6$\pm$4.9 ns \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{The Auction Beats Simple Baselines Everywhere}
+
+In all twelve settings, the auction finished tasks significantly faster than both random assignment and round-robin. The gap grows with load. At low load it is roughly a factor of two (for example 26.0\,s versus 52.0\,s for random with two robots at the hotspot). At high load it reaches a factor of about four (37.0\,s versus 152.4\,s with three robots and uniform destinations). Round-robin spreads the \emph{number} of tasks evenly, but because it ignores where robots are, it sends them on long trips and wastes their time. The total-distance figures make this concrete: random and round-robin covered about twice the distance of the auction (Table~\ref{tab:secondary}).
+
+\subsection{The Waiting Penalty Matters Most When Work Is Concentrated}
+
+The comparison with nearest-robot assignment is the most informative one, because the only difference between the two is the waiting penalty.
+
+When destinations cluster in the hotspot, the penalty is decisive. Without it, whichever robot happens to be near the busy area keeps winning, because after each job it is still the closest. Its queue grows while the other robots stand idle. With three robots at high load, nearest-robot assignment averaged 139.2\,s per task, worse even than random assignment, while the auction averaged 28.6\,s, about 4.9 times faster. Fig.~\ref{fig:routesoffice} shows one such run on the office map: without the penalty, \texttt{tinyRobot2} took 36 of the 40 tasks. The load-imbalance figure shows the same thing from another angle: nearest-robot had a coefficient of variation of 0.59, against 0.22 for the auction (Table~\ref{tab:secondary}). The penalty notices that the nearby robot is swamped and hands the task to someone who can actually start sooner.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_routes_office.png}
+\caption{Routes driven in one benchmark run (office, three robots, hotspot destinations, high load, seed 0), drawn on the office map with \texttt{swarm\_view.py}. Top: nearest-robot assignment; bottom: the auction on the same 40 tasks. Arrows are straight-line trips; stars are hotspot destinations.}
+\label{fig:routesoffice}
+\end{figure}
+
+\subsection{When the Penalty Works Against Us}
+
+The penalty is not free, and one setting shows its cost clearly. With two robots and uniformly spread destinations, nearest-robot assignment was \emph{better} than the auction at all three loads: low (28.5\,s versus 29.9\,s), medium (46.1\,s versus 69.0\,s) and high (96.4\,s versus 146.0\,s), all significant.
+
+The reason is a trade-off the auction does not see. With tasks spread evenly, nearest-robot assignment naturally splits the office in two: the robot on the west side takes western tasks, the robot on the east side takes eastern ones, and every trip is short. The auction sometimes sees that the east robot is busy and sends the west robot across the whole building, because \emph{for this one task} that gives an earlier arrival. But the long trip uses up the west robot's time, and when the fleet is already at or past capacity, that lost time hurts every later task. The auction is greedy: it optimises each task on its own and does not price in the capacity it burns. With three robots there is more spare capacity and the effect reverses: the auction is significantly faster at low load (20.1\,s versus 20.9\,s) and high load (37.0\,s versus 45.1\,s), and the two are tied at medium load.
+
+\subsection{Accurate Bookkeeping Has a Real Cost}
+
+Comparing the shared-penalty variant with the auction isolates the effect of the free-time update from Section~\ref{sec:bug}. At high load the variant increased mean completion time in every setting (Table~\ref{tab:bug}).
+
+\begin{table}[!t]
+\centering
+\footnotesize
+\caption{Effect of the shared-penalty update at high load.}
+\label{tab:bug}
+\begin{tabular}{lccc}
+\toprule
+Setting (high load) & Variant & Auction & Increase \\
+\midrule
+2 robots, hotspot & 129.1\,s & 97.5\,s & +32\% \\
+2 robots, uniform & 202.6\,s & 146.0\,s & +39\% \\
+3 robots, hotspot & 37.0\,s & 28.6\,s & +29\% \\
+3 robots, uniform & 52.0\,s & 37.0\,s & +41\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The ETA-error measurements (Fig.~\ref{fig:eta}) show why. On average the variant's prediction of when a robot would be free was off by 38.3\,s, worse than random assignment's 27.0\,s. With per-robot records, the error was 11.0\,s. Once the free times are wrong, every subsequent bid is built on wrong information, so the errors compound.
+
+For balance, the variant did not lose in every case. In four of the twelve settings (two at low load and two at medium load) the difference was not significant, and in one low-load setting (three robots, hotspot) the variant was actually slightly faster, 18.5\,s against 19.7\,s. At low load robots are rarely busy at the same time, so the wrong penalty is usually zero anyway, and the occasional mistake happened to help. That small advantage disappears as load rises and is outweighed by the losses above.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_eta_error.png}
+\caption{Average error in each method's predicted finish time, over all settings. The shared-penalty variant has more than three times the error of the auction. Office world.}
+\label{fig:eta}
+\end{figure}
+
+\subsection{Perfect Information Would Barely Help}
+
+The most surprising result is how close the auction comes to the oracle that knows every robot's true state. Across all twelve office settings, none of the differences was significant. In four settings the auction was actually slightly ahead, for example 37.0\,s versus 39.6\,s with three robots and uniform destinations under high load.
+
+How can a method with perfect knowledge fail to win clearly? Both methods use the same greedy rule: pick the best robot \emph{for this task, right now}. Perfect knowledge of the present says nothing about the future. The oracle may correctly send a robot away to a far corner because that is quickest for the current task, only for the next task to appear exactly where that robot just left. Sometimes the estimate-based auction makes a technically ``wrong'' choice that happens to leave robots better placed for what comes next. Over 30 streams these effects roughly cancel. The clinic, where trips are longer and include lifts, is a partial exception (Section~\ref{sec:clinicresults}).
+
+The practical conclusion is useful. The straight-line ETA, even with paths up to 40\% longer than it assumes, is accurate enough that it is \emph{not} the bottleneck. Improving the estimates (for example by using Nav2 path lengths) would gain little on its own. Real gains would have to come from looking ahead, not from seeing the present more clearly.
+
+\subsection{Distance, Balance and Close Encounters}
+
+\begin{table}[!t]
+\centering
+\footnotesize\setlength{\tabcolsep}{3pt}
+\caption{Secondary metrics, averaged over all twelve office settings.}
+\label{tab:secondary}
+\begin{tabular}{lcccc}
+\toprule
+Method & \shortstack{Load\\imbalance\\(CV)} & \shortstack{ETA\\error\\(s)} & \shortstack{Close\\encounters\\per run} & \shortstack{Total\\distance\\(units)} \\
+\midrule
+Random            & 0.19 & 27.0 & 8.79 & 34{,}482 \\
+Round-robin       & 0.12 & 24.6 & 8.22 & 34{,}432 \\
+Nearest robot     & 0.59 & 14.3 & 0.01 & 16{,}322 \\
+Auction (variant) & 0.25 & 38.3 & 1.72 & 19{,}522 \\
+Auction           & 0.22 & 11.0 & 0.75 & 18{,}566 \\
+Auction (oracle)  & 0.21 & 10.9 & 1.01 & 19{,}022 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:secondary} adds three observations.
+\begin{itemize}
+  \item \textbf{Distance.} The auction drove about 14\% further than nearest-robot assignment, which is the price of rebalancing work, but about half as far as random or round-robin.
+  \item \textbf{Balance.} Round-robin had the most even workload (CV 0.12), which is what it is designed for, but it bought that balance with long trips. The auction kept workload reasonably even (0.22) without the long trips.
+  \item \textbf{Close encounters.} Random and round-robin produced roughly eight to nine close encounters per run, because robots criss-cross the whole office. The auction produced 0.75, less than half the variant's 1.72. Nearest-robot produced almost none (0.01), but only because one robot often did most of the work while the other stayed put, which is why its completion times were so poor in the hotspot settings. Fewer encounters at the allocation level means fewer conflicts for Open-RMF to resolve downstream, which supports the layered design. We stress again that this is a geometric proxy and not a measurement of Open-RMF negotiations.
+\end{itemize}
+
+\subsection{Clinic: Six Robots, Two Fleets, Two Floors}
+\label{sec:clinicresults}
+
+Tables~\ref{tab:clinic4} and~\ref{tab:clinic6} and Fig.~\ref{fig:cliniccompletion} give the same comparison on the clinic. Most office findings carry over, with three differences.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.85\textwidth]{fig_clinic_completion_time.png}
+\caption{Mean task completion time in the two-floor clinic, with 4 (stock) or 6 (patched) robots in two fleets. Loads are one task every 40, 20 or 10\,s. Error bars are 95\% confidence intervals over 30 task streams.}
+\label{fig:cliniccompletion}
+\end{figure*}
+
+\begin{table*}[!t]
+\centering
+\footnotesize\setlength{\tabcolsep}{4pt}
+\caption{Clinic: mean task completion time (s), \textbf{four robots} (\texttt{deliveryRobot\_1/2}, \texttt{tinyRobot\_1/2}). Loads: one task every 40\,s (low), 20\,s (medium), 10\,s (high). Same notation as Table~\ref{tab:two}.}
+\label{tab:clinic4}
+\begin{tabular}{lcccccc}
+\toprule
+& \multicolumn{3}{c}{Hotspot destinations} & \multicolumn{3}{c}{Uniform destinations} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Method & Low & Medium & High & Low & Medium & High \\
+\midrule
+Random            & 67.9$\pm$4.8$^{*}$ & 110.6$\pm$24.3$^{*}$ & 192.7$\pm$21.6$^{*}$ & 118.5$\pm$12.1$^{*}$ & 225.8$\pm$28.8$^{*}$ & 305.1$\pm$27.9$^{*}$ \\
+Round-robin       & 54.9$\pm$3.0$^{*}$ & 76.9$\pm$11.6$^{*}$ & 171.5$\pm$19.6$^{*}$ & 85.7$\pm$4.7$^{*}$ & 162.1$\pm$19.1$^{*}$ & 273.1$\pm$20.5$^{*}$ \\
+Nearest robot     & 45.0$\pm$6.0$^{*}$ & 93.5$\pm$19.9$^{*}$ & 202.3$\pm$24.6$^{*}$ & 58.4$\pm$9.9$^{*}$ & 96.3$\pm$23.9$^{*}$ & 154.7$\pm$29.9$^{*}$ \\
+Auction (variant) & 35.6$\pm$2.3 ns & 43.9$\pm$4.7 ns & 103.8$\pm$15.2$^{*}$ & \textbf{44.6}$\pm$2.4 ns & 56.4$\pm$6.0$^{*}$ & 116.2$\pm$16.1$^{*}$ \\
+Auction           & 35.8$\pm$2.2 & 41.8$\pm$3.5 & 72.1$\pm$7.0 & 44.9$\pm$2.6 & \textbf{54.4}$\pm$4.4 & 103.9$\pm$12.6 \\
+Auction (oracle)  & \textbf{34.9}$\pm$1.9 ns & \textbf{40.9}$\pm$3.6 ns & \textbf{68.0}$\pm$7.2 ns & 46.4$\pm$2.9$^{*}$ & 55.2$\pm$4.3 ns & \textbf{100.3}$\pm$10.5 ns \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[!t]
+\centering
+\footnotesize\setlength{\tabcolsep}{4pt}
+\caption{Clinic: mean task completion time (s), \textbf{six robots}. Same notation as Table~\ref{tab:clinic4}.}
+\label{tab:clinic6}
+\begin{tabular}{lcccccc}
+\toprule
+& \multicolumn{3}{c}{Hotspot destinations} & \multicolumn{3}{c}{Uniform destinations} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Method & Low & Medium & High & Low & Medium & High \\
+\midrule
+Random            & 64.2$\pm$4.0$^{*}$ & 74.7$\pm$7.6$^{*}$ & 118.8$\pm$14.3$^{*}$ & 93.3$\pm$5.0$^{*}$ & 142.1$\pm$13.4$^{*}$ & 194.7$\pm$10.2$^{*}$ \\
+Round-robin       & 50.0$\pm$2.8$^{*}$ & 62.6$\pm$5.1$^{*}$ & 94.8$\pm$11.1$^{*}$ & 75.8$\pm$1.9$^{*}$ & 101.2$\pm$7.9$^{*}$ & 174.3$\pm$12.6$^{*}$ \\
+Nearest robot     & 35.1$\pm$2.3$^{*}$ & 73.3$\pm$11.8$^{*}$ & 161.3$\pm$21.9$^{*}$ & 33.6$\pm$1.0$^{*}$ & 42.0$\pm$2.8$^{*}$ & 65.2$\pm$8.9$^{*}$ \\
+Auction (variant) & 29.6$\pm$1.5 ns & 35.5$\pm$4.3 ns & 55.6$\pm$11.4$^{*}$ & 31.9$\pm$0.9 ns & 36.0$\pm$1.5$^{*}$ & 49.6$\pm$4.1$^{*}$ \\
+Auction           & 29.1$\pm$1.2 & 34.0$\pm$2.4 & 41.8$\pm$4.2 & \textbf{31.8}$\pm$0.8 & \textbf{34.5}$\pm$1.1 & 46.4$\pm$3.1 \\
+Auction (oracle)  & \textbf{28.4}$\pm$1.1 ns & \textbf{31.8}$\pm$2.1$^{*}$ & \textbf{38.4}$\pm$3.2$^{*}$ & 32.3$\pm$1.0$^{*}$ & 35.5$\pm$1.6 ns & \textbf{45.4}$\pm$3.3 ns \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{What carries over} The auction was again significantly faster than random and round-robin in all twelve settings, by a factor of about two to four (for example 29.1\,s versus 64.2\,s for random with six robots at the hotspot under low load, and 46.4\,s versus 194.7\,s with six robots and uniform destinations under high load). The shared-penalty variant again cost most at high load: +44\% and +33\% for four and six robots at the hotspot, and +12\% and +7\% with uniform destinations. Across all clinic settings the variant's ETA error was 25.7\,s against 10.5\,s for the auction, and the auction had 0.63 close encounters per run against 1.18 for the variant and 11.8--13.3 for round-robin and random.
+
+\paragraph{Nearest-robot loses everywhere} Unlike the two-robot office, there is no clinic setting in which nearest-robot assignment beats the auction: it was significantly slower in all twelve. The gap is largest at the hotspot under high load, 161.3\,s versus 41.8\,s with six robots. Fig.~\ref{fig:routesclinic} shows one such run: without the penalty, \texttt{deliveryRobot\_3}, which starts in the middle of L1, took 33 of the 40 tasks, and mean completion time was 225.1\,s; the auction split the same tasks 9/9/19 between the three \texttt{deliveryRobot}s and gave three to the \texttt{tinyRobot}s, for a mean of 59.8\,s. We did not isolate why the uniform clinic settings behave differently from the two-robot office; the two fleets' different speeds and reach are the obvious candidates.
+
+\paragraph{Perfect information helps a little} With lifts and longer trips, the oracle was significantly faster than the auction in two settings (six robots at the hotspot, medium and high load: 31.8\,s versus 34.0\,s and 38.4\,s versus 41.8\,s) and significantly slower in two others (both at low load with uniform destinations). The straight-line ETA is still close to perfect information, but the margin is no longer zero.
+
+\paragraph{Imbalance is built in} Workload imbalance was high for every method (CV 0.60 for the auction, 0.97 for nearest-robot), because \texttt{tinyRobot}s can reach only 13 of the 22 destinations and only one of the four hotspot rooms, so the \texttt{deliveryRobot}s necessarily do most of the work.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{fig_routes_clinic.png}
+\caption{Routes driven in one clinic benchmark run (six robots, hotspot destinations, high load, seed 0), drawn on both floors with \texttt{swarm\_view.py}. Top: nearest-robot assignment; bottom: the auction on the same 40 tasks. Stars mark the four hotspot rooms on L1. Lift rides are not drawn.}
+\label{fig:routesclinic}
+\end{figure*}
+
+% =====================================================================
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{What the Busy-Time Penalty Really Does}
+
+Put simply, the penalty turns ``send the nearest robot'' into ``send the robot that can get there first''. When work piles up in one area, that difference is huge, because it stops one robot from being swamped while the others wait. When work is spread out and the fleet is short of capacity, the same penalty can backfire by sending robots on long trips that eat into capacity the fleet needs later. Neither behaviour is a bug. Both follow directly from the fact that the bid only measures arrival time for the current task. As Tovey et al.\ point out, the bid \emph{is} the objective~\cite{tovey2005}. If we want the auction to care about wasted travel, the bid has to say so, for example by adding a term proportional to distance or energy.
+
+\subsection{Why Simplicity Was Worth It}
+
+We kept the objective simple enough to write on one line, check by hand and print in a terminal log. That paid off directly in this study: the hand calculations in Section~\ref{sec:manual} gave us a reference to validate the simulator against, and it showed exactly where a bookkeeping slip in the free-time update would go wrong. In a student-scale ROS~2 project, allocation errors are far more likely to come from mismatched state or units than from deep optimisation theory, and a transparent score makes those errors visible.
+
+\subsection{Collision Avoidance Is More Than Choosing the Nearest Robot}
+
+Two robots can both have short trips and still try to enter the same narrow aisle at the same time. Safe planning has to consider space and time together~\cite{sharon2015,li2021,andreychuk2022}, and that is Open-RMF's job through trajectory scheduling and negotiation. The auction's role is to reduce avoidable competition \emph{before} anyone moves. The close-encounter results suggest it does: the auction kept robots out of each other's way far more than random or round-robin assignment. It does not, and is not meant to, guarantee zero conflicts.
+
+\subsection{Limitations}
+\label{sec:limits}
+
+We want to be clear about what these results do and do not show.
+\begin{enumerate}
+  \item \textbf{The benchmark is a simplified simulation.} It reproduces the auction's decision rule exactly  but does not run Open-RMF, Nav2 or Gazebo. Real traffic negotiation, which can delay robots that would conflict, is not modelled. The trends should be confirmed with a smaller set of runs in the full Open-RMF simulation.
+  \item \textbf{Detours and encounters rest on assumptions.} The 1.0--1.4 detour factor, the fixed 20\,s lift time and the 60-unit encounter radius are reasonable choices, not measurements from the maps. Different values would change the absolute numbers, though they apply equally to all methods.
+  \item \textbf{Small fleets.} We benchmarked two and three robots in the office and four and six in the clinic. Behaviour with ten or more robots, or in a larger warehouse layout, may differ.
+  \item \textbf{Straight-line distance.} The bid ignores walls and aisles, and the lift detour uses a fixed lift time. The oracle results suggest this costs little in our setting, but it may matter more in a cluttered warehouse.
+  \item \textbf{Missing cost terms.} The bid does not include battery level, payload, turning penalties or congestion.
+  \item \textbf{No comparison with Open-RMF's own dispatcher or an optimal batch assignment.} Both would be valuable baselines (see Section~\ref{sec:conclusion}).
+\end{enumerate}
+None of these undermines the architecture. They define the next set of experiments.
+
+% =====================================================================
+\section{Conclusion and Future Scope}
+\label{sec:conclusion}
+
+We presented a software-centred method for coordinating a warehouse robot fleet with an auction house running above ROS~2 and Open-RMF. Each robot bids its estimated time of arrival, made up of straight-line travel time plus a waiting penalty if it is busy. The lowest bid wins, and the winner is dispatched explicitly through Open-RMF, which then handles traffic between robots. The same auction runs on the two-floor clinic world with six robots from two fleets, adding a lift detour for robots on another floor and skipping robots that cannot reach the destination, and it kept its advantage there in a second benchmark.
+
+The main architectural result is a clean separation of questions. The auction answers \emph{which robot should do this task?} Nav2 answers \emph{how should the robot get there?} SLAM and localisation answer \emph{where is the robot?} And Open-RMF answers \emph{can all these planned paths coexist?} Each layer can be tested and improved on its own.
+
+The office benchmark of 2,160 simulated runs gave four clear findings, and a second set of 2,160 runs on the clinic confirmed the first, second and fourth:
+\begin{enumerate}
+  \item The auction cuts task completion time by roughly two to four times compared with random and round-robin assignment, in every setting tested.
+  \item The waiting penalty is what makes it work when demand is concentrated, where it beat nearest-robot assignment by up to 4.9 times.
+  \item When demand is evenly spread and the fleet is stretched, the greedy penalty can send robots on costly long trips, and nearest-robot assignment can win; this happened with two robots in the office but in no clinic setting.
+  \item The simple straight-line ETA performs as well as perfect information, so better estimates alone are not where future gains lie. Separately, updating the winner from a shared penalty value instead of its own record increased high-load completion times by 29--41\% in the office.
+\end{enumerate}
+
+Several next steps follow directly. First, add a travel-cost or energy term to the bid so the auction weighs wasted distance against waiting time, and test whether this closes the gap with nearest-robot assignment on spread-out demand. Second, look ahead instead of deciding greedily, for example by re-auctioning queued tasks when a new one arrives, or by assigning small batches optimally with the Hungarian algorithm~\cite{kuhn1955}. Third, compare against Open-RMF's built-in task dispatcher and validate a subset of runs in the full Open-RMF simulation, where real traffic conflicts can be counted. Finally, scale up to larger fleets and warehouse layouts, replace the fixed lift time with measured lift queues, and add battery and payload terms once the physical robots report them.
+
+\section*{Data and Code Availability}
+The auction implementation, the 2-D swarm view, the Open-RMF patches, the benchmark simulator and its raw results of all 4,320 runs are available at~\cite{autonomousbot}.
+
+\section*{Acknowledgment}
+The authors acknowledge the Open-RMF demonstration framework and the ROS~2 ecosystem, which provided the simulation and navigation basis for this work.
+
+% =====================================================================
+\begin{thebibliography}{99}
+
+\bibitem{fragapane2021}
+G.~Fragapane, R.~de~Koster, F.~Sgarbossa, and J.~O.~Strandhagen, ``Planning and control of autonomous mobile robots for intralogistics: Literature review and research agenda,'' \emph{European Journal of Operational Research}, vol.~294, no.~2, pp.~405--426, 2021.
+
+\bibitem{tubis2023}
+A.~A.~Tubis and J.~Rohman, ``Intelligent warehouse in Industry~4.0 -- systematic literature review,'' \emph{Sensors}, vol.~23, no.~8, p.~4105, 2023.
+
+\bibitem{gerkey2004}
+B.~P.~Gerkey and M.~J.~Matari\'c, ``A formal analysis and taxonomy of task allocation in multi-robot systems,'' \emph{The International Journal of Robotics Research}, vol.~23, no.~9, pp.~939--954, 2004.
+
+\bibitem{gerkey2002}
+B.~P.~Gerkey and M.~J.~Matari\'c, ``Sold!: Auction methods for multi-robot coordination,'' \emph{IEEE Transactions on Robotics and Automation}, vol.~18, no.~5, pp.~758--768, 2002.
+
+\bibitem{dias2006}
+M.~B.~Dias, R.~Zlot, N.~Kalra, and A.~Stentz, ``Market-based multirobot coordination: A survey and analysis,'' \emph{Proceedings of the IEEE}, vol.~94, no.~7, pp.~1257--1270, 2006.
+
+\bibitem{tovey2005}
+C.~A.~Tovey, M.~G.~Lagoudakis, S.~Jain, and S.~Koenig, ``The generation of bidding rules for auction-based robot coordination,'' in \emph{Multi-Robot Systems. From Swarms to Intelligent Automata Volume~III}, 2005, pp.~3--14.
+
+\bibitem{lagoudakis2005}
+M.~G.~Lagoudakis, E.~Markakis, D.~Kempe, P.~Keskinocak, A.~J.~Kleywegt, S.~Koenig, C.~A.~Tovey, A.~Meyerson, and S.~Jain, ``Auction-based multi-robot routing,'' in \emph{Proceedings of Robotics: Science and Systems~I}, 2005, pp.~343--350.
+
+\bibitem{rmffaq}
+Open Robotics Middleware Framework Community, ``Open-RMF FAQ: Traffic schedule and negotiation,'' GitHub documentation, 2026, accessed October~3, 2026. [Online]. Available: \url{https://github.com/open-rmf/rmf_ros2/blob/main/docs/faq.md}
+
+\bibitem{rmfdemos}
+Open Robotics Middleware Framework Community, ``Open-RMF demos,'' GitHub repository, 2026, accessed October~3, 2026. [Online]. Available: \url{https://github.com/open-rmf/rmf_demos}
+
+\bibitem{smith1980}
+R.~G.~Smith, ``The contract net protocol: High-level communication and control in a distributed problem solver,'' \emph{IEEE Transactions on Computers}, vol.~C-29, no.~12, pp.~1104--1113, 1980.
+
+\bibitem{silver2005}
+D.~Silver, ``Cooperative pathfinding,'' in \emph{Proceedings of the AAAI Conference on Artificial Intelligence and Interactive Digital Entertainment}, vol.~1, no.~1, 2005, pp.~117--122.
+
+\bibitem{sharon2015}
+G.~Sharon, R.~Stern, A.~Felner, and N.~R.~Sturtevant, ``Conflict-based search for optimal multi-agent pathfinding,'' \emph{Artificial Intelligence}, vol.~219, pp.~40--66, 2015.
+
+\bibitem{ma2019}
+H.~Ma, W.~H\"onig, T.~K.~S.~Kumar, N.~Ayanian, and S.~Koenig, ``Lifelong path planning with kinematic constraints for multi-agent pickup and delivery,'' in \emph{Proceedings of the AAAI Conference on Artificial Intelligence}, vol.~33, no.~1, 2019, pp.~7651--7658.
+
+\bibitem{li2021}
+J.~Li, A.~Tinka, S.~Kiesel, J.~W.~Durham, T.~K.~S.~Kumar, and S.~Koenig, ``Lifelong multi-agent path finding in large-scale warehouses,'' in \emph{Proceedings of the AAAI Conference on Artificial Intelligence}, vol.~35, no.~13, 2021, pp.~11272--11281.
+
+\bibitem{vandenberg2008}
+J.~van~den~Berg, M.~C.~Lin, and D.~Manocha, ``Reciprocal velocity obstacles for real-time multi-agent navigation,'' in \emph{Proceedings of the IEEE International Conference on Robotics and Automation (ICRA)}, 2008, pp.~1928--1935.
+
+\bibitem{fox1997}
+D.~Fox, W.~Burgard, and S.~Thrun, ``The dynamic window approach to collision avoidance,'' \emph{IEEE Robotics and Automation Magazine}, vol.~4, no.~1, pp.~23--33, 1997.
+
+\bibitem{bennewitz2002}
+M.~Bennewitz, W.~Burgard, and S.~Thrun, ``Finding and optimizing solvable priority schemes for decoupled path planning techniques for teams of mobile robots,'' \emph{Robotics and Autonomous Systems}, vol.~41, no.~2--3, pp.~89--99, 2002.
+
+\bibitem{dewilde2013}
+B.~de~Wilde, A.~W.~ter~Mors, and C.~Witteveen, ``Push and rotate: Cooperative multi-agent path planning,'' in \emph{Proceedings of the 12th International Conference on Autonomous Agents and Multiagent Systems}, 2013, pp.~87--94.
+
+\bibitem{andreychuk2022}
+A.~Andreychuk, K.~Yakovlev, P.~Surynek, D.~Atzmon, and R.~Stern, ``Multi-agent pathfinding with continuous time,'' \emph{Artificial Intelligence}, vol.~305, p.~103662, 2022.
+
+\bibitem{zhen2025}
+L.~Zhen, Z.~Tan, R.~de~Koster, X.~He, and S.~Wang, ``Optimizing warehouse operations with autonomous mobile robots,'' \emph{Transportation Science}, vol.~59, no.~5, pp.~1130--1152, 2025.
+
+\bibitem{macenski2022}
+S.~Macenski, T.~Foote, B.~Gerkey, C.~Lalancette, and W.~Woodall, ``Robot Operating System~2: Design, architecture, and uses in the wild,'' \emph{Science Robotics}, vol.~7, no.~66, p.~eabm6074, 2022.
+
+\bibitem{macenski2023}
+S.~Macenski, T.~Moore, D.~V.~Lu, A.~Merzlyakov, and M.~Ferguson, ``From the desks of ROS maintainers: A survey of modern and capable mobile robotics algorithms in the Robot Operating System~2,'' \emph{Robotics and Autonomous Systems}, vol.~168, p.~104493, 2023.
+
+\bibitem{macenski2021}
+S.~Macenski and I.~Jambrecic, ``SLAM Toolbox: SLAM for the dynamic world,'' \emph{Journal of Open Source Software}, vol.~6, no.~61, p.~2783, 2021.
+
+\bibitem{mqtt5}
+OASIS Message Queuing Telemetry Transport Technical Committee, \emph{MQTT Version~5.0}, OASIS Standard, approved 7~March 2019. [Online]. Available: \url{https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html}
+
+\bibitem{autonomousbot}
+A.~Khanna, ``autonomous-bot,'' GitHub repository, 2026, project code (\texttt{auction\_house.py}, \texttt{swarm\_view.py}, Open-RMF patches); accessed December~2, 2026. [Online]. Available: \url{https://github.com/aryankhanna1409/autonomous-bot}
+
+\bibitem{wilcoxon1945}
+F.~Wilcoxon, ``Individual comparisons by ranking methods,'' \emph{Biometrics Bulletin}, vol.~1, no.~6, pp.~80--83, 1945.
+
+\bibitem{kuhn1955}
+H.~W.~Kuhn, ``The Hungarian method for the assignment problem,'' \emph{Naval Research Logistics Quarterly}, vol.~2, no.~1--2, pp.~83--97, 1955.
+
+\end{thebibliography}
+
+\end{document}

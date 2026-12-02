@@ -67,7 +67,7 @@ TASKS_PER_STREAM = 40
 METHODS = ['random', 'round_robin', 'nearest', 'auction_repo', 'auction_fixed', 'auction_oracle']
 LABELS = {
     'random': 'Random', 'round_robin': 'Round-robin', 'nearest': 'Nearest (no penalty)',
-    'auction_repo': 'Auction (repo code)', 'auction_fixed': 'Auction (fixed)',
+    'auction_repo': 'Auction (shared-penalty variant)', 'auction_fixed': 'Auction',
     'auction_oracle': 'Auction (true-state oracle)',
 }
 

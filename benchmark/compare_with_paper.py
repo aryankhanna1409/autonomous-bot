@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Compare results/summary_by_setting.csv with the numbers printed in the paper
-(Tables of mean completion time and the secondary-metrics table). Writes results/comparison.md."""
+"""Compare results/summary_by_setting.csv with the numbers in the paper's first draft, which
+came from an earlier, unpublished version of this simulator. Writes results/comparison.md."""
 import csv, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 M = ['random', 'round_robin', 'nearest', 'auction_repo', 'auction_fixed', 'auction_oracle']
@@ -22,7 +22,7 @@ PAPER_SEC = {'random': (0.19, 27.5, 8.25, 35662), 'round_robin': (0.13, 24.6, 7.
              'auction_repo': (0.24, 36.2, 1.65, 19575), 'auction_fixed': (0.23, 10.0, 0.66, 18474), 'auction_oracle': (0.21, 9.8, 0.91, 18670)}
 rows = list(csv.DictReader(open(os.path.join(HERE, 'results', 'summary_by_setting.csv'))))
 get = lambda n, p, l, m: next(r for r in rows if r['robots'] == n and r['pattern'] == p and r['load'] == l and r['method'] == m)
-out = ['# Re-run vs. paper\n', 'Mean task completion time (s). Each cell: paper / re-run. Significance vs. fixed auction: paper mark / re-run mark (n = ns). `!` marks a cell whose significance verdict changed.\n']
+out = ['# This simulator vs. the first draft of the paper\n', 'Mean task completion time (s). Each cell: paper / re-run. Significance vs. fixed auction: paper mark / re-run mark (n = ns). `!` marks a cell whose significance verdict changed.\n']
 for n in ('2', '3'):
     out.append(f'\n## {n} robots\n\n| Method | ' + ' | '.join(f'{p} {l}' for p, l in COLS) + ' |\n|---|' + '---|' * 6)
     for m in M:

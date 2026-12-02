@@ -1,16 +1,14 @@
-# Python
-__pycache__/
-*.py[cod]
 
+# Editor settings (machine-specific paths)
+# OS
+# Python
 # ROS 2 / colcon build output
+*.py[cod]
+.DS_Store
+.idea/
+.vscode/
+Thumbs.db
+__pycache__/
 build/
 install/
 log/
-
-# Editor settings (machine-specific paths)
-.vscode/
-.idea/
-
-# OS
-.DS_Store
-Thumbs.db

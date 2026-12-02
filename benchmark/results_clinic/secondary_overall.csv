@@ -1,0 +1,7 @@
+method,load_imbalance_cv,eta_error,close_encounters,total_distance
+random,0.527,30.098,13.331,45821.145
+round_robin,0.529,25.235,11.797,44830.647
+nearest,0.97,21.225,0.208,24016.146
+auction_repo,0.619,25.699,1.175,24433.184
+auction_fixed,0.604,10.544,0.631,24112.247
+auction_oracle,0.565,9.447,0.764,24460.28

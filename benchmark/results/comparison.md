@@ -1,4 +1,4 @@
-# Re-run vs. paper
+# This simulator vs. the first draft of the paper
 
 Mean task completion time (s). Each cell: paper / re-run. Significance vs. fixed auction: paper mark / re-run mark (n = ns). `!` marks a cell whose significance verdict changed.
 

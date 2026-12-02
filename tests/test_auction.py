@@ -47,8 +47,8 @@ def test_office_busy_robot_loses():
     assert round(bids['tinyRobot2'][0], 3) == 30.982
 
 
-def test_clinic_bids_match_recording():
-    """Paper, clinic table: bids printed in the screen recording (all robots free)."""
+def test_clinic_worked_example():
+    """Paper, clinic table: L2_sub_waiting_area_1 with all six robots free."""
     winner, bids = bids_of('clinic', 'L2_sub_waiting_area_1', fresh('clinic'))
     assert winner == 'deliveryRobot_2'
     assert bids == {'deliveryRobot_1': 46.1, 'deliveryRobot_2': 43.4, 'deliveryRobot_3': 76.3,
@@ -56,7 +56,7 @@ def test_clinic_bids_match_recording():
 
 
 def test_clinic_free_tinyrobots_match_screenshot():
-    """Paper, Gazebo screenshot: free tinyRobots bid 57.8 / 59.3 / 91.3 s via the lift."""
+    """Paper, clinic screenshot: free tinyRobots bid 57.8 / 59.3 / 91.3 s via the lift."""
     _, bids = bids_of('clinic', 'L1_sub_waiting_area_3', fresh('clinic'))
     assert (bids['tinyRobot_1'], bids['tinyRobot_2'], bids['tinyRobot_3']) == (57.8, 59.3, 91.3)
 

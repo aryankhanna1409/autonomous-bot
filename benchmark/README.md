@@ -33,3 +33,6 @@ Both maps use the same rules:
 - `secondary_overall.csv`: the secondary metrics averaged over all settings.
 - `fig_completion_time.png` and `fig_eta_error.png`: the charts.
 - `comparison.md` (office only): this simulator against the first-draft numbers.
+
+## Live baseline: Open-RMF's dispatcher
+`dispatcher_live.py` sends the same seeded task stream either to Open-RMF's dispatcher (`--method rmf`) or through the auction (`--method auction`) in a running `rmf_demos` simulation. It needs ROS 2 and Open-RMF; restart the simulation before every run. Results are appended to `results_live/runs.csv`. Usage is in the script's docstring.

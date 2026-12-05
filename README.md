@@ -61,7 +61,11 @@ flowchart LR
 | `rf2o_laser_odometry/` | LiDAR-based odometry |
 | `robot_bringup/` | Launch files and configs (`ekf.yaml`, `nav2_params.yaml`, `slam_params.yaml`) |
 | `website/` | Flask backend, ROS 2 ↔ MQTT bridge and the HTML dashboard |
+| `motor_control/` | ROS 2 package scaffold for the motor driver |
 | `auction_house.py` | Predictive swarm auction for the OpenRMF office demo |
+| `swarm_view.py` | Top-down live view of an `rmf_demos` world: walls, lanes, robots and the last auction (or a PNG snapshot with no ROS) |
+| `openrmf/` | Patches for `rmf_demos` (6-robot clinic, 3-robot tinyRobot fleet) |
+| `tests/` | Auction tests, run in CI with plain `pytest` (no ROS needed) |
 | `benchmark/` | Standalone allocation benchmark (6 methods, 2,160 runs) and its raw results |
 
 ---

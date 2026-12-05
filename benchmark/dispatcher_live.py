@@ -24,6 +24,7 @@ import io
 import json
 import os
 import sys
+import time
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -134,13 +135,23 @@ def main():
 
     def on_fleet(msg):
         for r in msg.robots:
+            seen.add(r.name)
             tracker.observe(r.name, r.task_id, now())
+
+    seen = set()  # robots that a fleet adapter has reported
 
     node.create_subscription(ApiResponse, 'task_api_responses', on_response, qos)
     node.create_subscription(FleetState, '/fleet_states', on_fleet, 100)
 
     node.get_logger().info('waiting for the simulation clock and the fleets')
-    while rclpy.ok() and (now() == 0.0 or pub.get_subscription_count() == 0):
+    waited = time.monotonic()
+    while rclpy.ok() and (now() == 0.0 or pub.get_subscription_count() == 0
+                          or not seen.issuperset(names)):
+        rclpy.spin_once(node, timeout_sec=0.1)
+        if time.monotonic() - waited > 120:
+            sys.exit(f'fleets not ready, saw only {sorted(seen)}; restart the simulation')
+    settle = now()
+    while rclpy.ok() and now() - settle < 10.0:  # let the fleet adapters finish starting
         rclpy.spin_once(node, timeout_sec=0.1)
 
     begin, sent = now(), 0

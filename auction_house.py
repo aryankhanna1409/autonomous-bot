@@ -157,6 +157,26 @@ def run_auction(world, robots, target_name, current_time):
     winner = min(bids, key=lambda r: bids[r][0])
     return winner, bids
 
+def commit_assignment(world, robots, winner, trip, target_name, current_time):
+    """Eq. (5): remember where the winner will be and when it will be free."""
+    robots[winner]["pos"] = world["locations"][target_name]
+    robots[winner]["free_after"] = max(current_time, robots[winner]["free_after"]) + trip + TASK_OVERHEAD
+
+
+def write_auction_file(world, target_name, winner, bids):
+    """Share the latest auction with swarm_view.py."""
+    try:
+        with open(AUCTION_FILE, "w") as f:
+            json.dump({
+                "target": target_name,
+                "target_pos": world["locations"][target_name],
+                "winner": winner,
+                "bids": {r: round(b[0], 1) for r, b in bids.items()},
+            }, f)
+    except OSError:
+        pass
+
+
 def interactive_dashboard(world, robots):
     names = list(world["locations"])
 
@@ -201,16 +221,7 @@ def interactive_dashboard(world, robots):
             ranking = sorted(bids, key=lambda r: bids[r][0])
             print("  Ranking: " + " < ".join(f"{r} ({bids[r][0]:.1f}s)" for r in ranking))
             print(f"WINNER: {winner} claims the task!")
-            try:
-                with open(AUCTION_FILE, "w") as f:
-                    json.dump({
-                        "target": target_name,
-                        "target_pos": world["locations"][target_name],
-                        "winner": winner,
-                        "bids": {r: round(b[0], 1) for r, b in bids.items()},
-                    }, f)
-            except OSError:
-                pass
+            write_auction_file(world, target_name, winner, bids)
 
             # -R only takes effect together with -F; without the fleet name RMF
             # falls back to its own dispatcher and may pick a different robot.
@@ -226,8 +237,7 @@ def interactive_dashboard(world, robots):
 
             # Update the Winner's State Memory for the next auction
             _, trip = bids[winner]
-            robots[winner]["pos"] = world["locations"][target_name]
-            robots[winner]["free_after"] = max(current_time, robots[winner]["free_after"]) + trip + TASK_OVERHEAD
+            commit_assignment(world, robots, winner, trip, target_name, current_time)
 
             print("="*50)
             time.sleep(1)

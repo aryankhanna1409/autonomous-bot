@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>auction_house_ros</name>
+  <version>0.1.0</version>
+  <description>ETA-based auction task allocation on top of Open-RMF</description>
+  <maintainer email="maintainer@example.com">Aryan Khanna</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>rmf_task_msgs</exec_depend>
+  <exec_depend>rmf_fleet_msgs</exec_depend>
+  <exec_depend>rmf_demos_gz</exec_depend>
+  <exec_depend>rmf_demos_maps</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>python3-matplotlib</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

@@ -1,0 +1,17 @@
+<?xml version='1.0' ?>
+<!-- Gazebo + Open-RMF office world with the auction coordinator. -->
+<launch>
+  <arg name="headless" default="0"/>
+  <arg name="swarm_view" default="false"/>
+  <!-- Optional furniture overlay made by clear_furniture; ignored if absent. -->
+  <set_env name="GZ_SIM_RESOURCE_PATH"
+           value="$(env HOME)/.auction_house/models:$(env GZ_SIM_RESOURCE_PATH '')"/>
+  <include file="$(find-pkg-share rmf_demos_gz)/office.launch.xml">
+    <arg name="headless" value="$(var headless)"/>
+  </include>
+  <node pkg="auction_house_ros" exec="auction_node" output="screen">
+    <param name="map" value="office"/>
+    <param name="use_sim_time" value="true"/>
+  </node>
+  <node pkg="auction_house_ros" exec="swarm_view" args="--map office" if="$(var swarm_view)"/>
+</launch>

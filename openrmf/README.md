@@ -1,5 +1,7 @@
 # Open-RMF swarm auction
 
+ROS 2 package version: [`auction_house_ros`](../auction_house_ros/README.md).
+
 `auction_house.py` (repo root) runs a bidding ceremony across robots in an
 rmf_demos world and dispatches the winner with `dispatch_go_to_place -F <fleet> -R <robot>`.
 Every robot that can reach the target bids its ETA: how long until it's free,

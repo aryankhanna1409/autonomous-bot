@@ -12,3 +12,7 @@ __pycache__/
 build/
 install/
 log/
+
+# Camera captures and TF frame dumps written at runtime
+website/images_success/
+website/frames_*
